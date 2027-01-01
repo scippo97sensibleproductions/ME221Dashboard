@@ -14,7 +14,11 @@ if [ ! -f "$log" ]; then
   exit 0
 fi
 
-matches=$(grep -E "error (CS|XA|NU|MSB|NETSDK)|error :" "$log" | head -n 40 | tr -d '\r' || true)
+# Broad net: .NET/MSBuild/Xcode failures surface in several shapes
+# ("error MSB...", CS/XA/NU/NETSDK codes, XcodeBuild errors, ld/clang
+# failures). A narrow pattern once missed a whole macOS build failure
+# and left only "Process completed with exit code 1" to go on.
+matches=$(grep -Ei "error\b|fatal|failed|exception" "$log" | grep -Ev "0 Error\(s\)|Warning\(s\)|error \(s\)|No errors" | head -n 40 | tr -d '\r' || true)
 
 {
   echo "### $label build failed"

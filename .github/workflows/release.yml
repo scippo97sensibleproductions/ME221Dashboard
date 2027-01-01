@@ -26,9 +26,18 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Releasing v$VERSION"
 
+  # Each platform builds independently and uploads its artifact. The
+  # release job collects whichever artifacts exist, so one platform
+  # failing (or a runner image vanishing, as happened with xcode-27)
+  # no longer blocks the others from shipping. A platform that failed
+  # is called out in the release notes instead of silently dropped.
+  # Windows and macOS are continue-on-error; Android is required, since
+  # it is the primary target — flip its flag if that ever changes.
   build-windows:
     name: Windows (self-contained)
     needs: validate
+    if: ${{ !cancelled() }}
+    continue-on-error: true
     runs-on: windows-latest
     env:
       VERSION: ${{ needs.validate.outputs.version }}
@@ -88,6 +97,8 @@ jobs:
   build-macos:
     name: macOS (Catalyst)
     needs: validate
+    if: ${{ !cancelled() }}
+    continue-on-error: true
     # The .NET 11 Mac Catalyst workload requires its matching Xcode (the
     # 27.3.x workload wants Xcode 27.3); only the xcode-27 image carries
     # Xcode 27.x, and the step below selects the newest installed there.
@@ -159,6 +170,7 @@ jobs:
   build-android:
     name: Android (universal APK)
     needs: validate
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.validate.outputs.version }}
@@ -229,6 +241,7 @@ jobs:
   create-release:
     name: Create GitHub Release
     needs: [validate, build-windows, build-macos, build-android]
+    if: ${{ !cancelled() && needs.build-android.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -241,6 +254,37 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: Collect whichever platform artifacts were built
+        id: collect
+        run: |
+          set -uo pipefail
+          files=()
+          for f in \
+            "artifacts/ME221Dashboard-${VERSION}-win-x64.zip" \
+            "artifacts/ME221Dashboard-${VERSION}-macos-arm64.zip" \
+            "artifacts/ME221Dashboard-${VERSION}-android.apk"; do
+            if [ -f "$f" ]; then files+=("$f"); fi
+          done
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::No platform artifacts were produced; refusing to publish an empty release."
+            exit 1
+          fi
+          printf '%s\n' "${files[@]}" > release-files.txt
+          echo "files_count=${#files[@]}" >> "$GITHUB_OUTPUT"
+          echo "Collected ${#files[@]} artifact(s):"
+          cat release-files.txt
+
+      - name: Note failed platforms in the release notes
+        id: note
+        run: |
+          {
+            echo "MISSING_PLATFORMS<<EOF"
+            if [ "${{ needs.build-windows.result }}" != "success" ]; then echo "- Windows build did not produce an artifact for this release."; fi
+            if [ "${{ needs.build-macos.result }}" != "success" ]; then echo "- macOS build did not produce an artifact for this release."; fi
+            if [ "${{ needs.build-android.result }}" != "success" ]; then echo "- Android build did not produce an artifact for this release."; fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
@@ -249,12 +293,11 @@ jobs:
           draft: false
           prerelease: ${{ contains(env.VERSION, '-') }}
           generate_release_notes: true
-          files: |
-            artifacts/ME221Dashboard-${{ env.VERSION }}-win-x64.zip
-            artifacts/ME221Dashboard-${{ env.VERSION }}-macos-arm64.zip
-            artifacts/ME221Dashboard-${{ env.VERSION }}-android.apk
+          files: release-files.txt
           body: |
             ## ME221 Dashboard v${{ env.VERSION }}
+
+            ${{ steps.note.outputs.MISSING_PLATFORMS }}
 
             ### Downloads
             - **Windows**: `ME221Dashboard-${{ env.VERSION }}-win-x64.zip` — self-contained, no .NET install needed. Unzip and run `ME221Dashboard.exe`.
