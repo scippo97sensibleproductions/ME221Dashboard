@@ -128,10 +128,11 @@ jobs:
   build-macos:
     name: macOS (Catalyst)
     needs: build-svelte
-    # .NET 11 for Mac Catalyst (27.0.x workload) accepts Xcode 27.0 only: 26.x is
-    # rejected as too old and 27.1/27.2 as unsupported, so the build runs on the
-    # xcode-27 image and pins 27.0 there. Revisit the label once macos-latest
-    # carries an Xcode the workload accepts.
+    # The .NET 11 Mac Catalyst workload requires its matching Xcode (the
+    # 27.3.x workload wants Xcode 27.3), and the xcode-27 image carries 27.0
+    # through 27.3, so the step below selects the newest installed rather
+    # than pinning one version. Revisit the label once macos-latest carries
+    # an Xcode the workload accepts.
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
@@ -146,12 +147,15 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
           dotnet-quality: ${{ env.DOTNET_CHANNEL }}
 
-      - name: Select Xcode 27.0
+      - name: Select the newest Xcode 27
         shell: bash
         run: |
-          xcode_path=/Applications/Xcode_27.0.app
-          if [ ! -d "$xcode_path" ]; then
-            echo "::error title=Xcode 27.0 missing::$xcode_path not found. Installed: $(ls -d /Applications/Xcode*.app | tr '\n' ' ')"
+          # The .NET 11 Mac Catalyst workload (27.3.x) requires its matching
+          # Xcode, and the xcode-27 image carries 27.0 through 27.3, so pick
+          # the newest installed rather than pinning one version.
+          xcode_path=$(ls -d /Applications/Xcode_27.*.app 2>/dev/null | grep -v Release_Candidate | sort -V | tail -n 1)
+          if [ -z "$xcode_path" ] || [ ! -d "$xcode_path" ]; then
+            echo "::error title=Xcode 27 missing::No Xcode 27 found. Installed: $(ls -d /Applications/Xcode*.app 2>/dev/null | tr '\n' ' ')"
             exit 1
           fi
           sudo xcode-select -s "$xcode_path"
