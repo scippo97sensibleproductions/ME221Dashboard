@@ -269,10 +269,17 @@ jobs:
             echo "::error::No platform artifacts were produced; refusing to publish an empty release."
             exit 1
           fi
-          printf '%s\n' "${files[@]}" > release-files.txt
+          # softprops/action-gh-release uploads the literal paths given in
+          # its `files:` input; a text list naming them is uploaded as a
+          # file itself, not dereferenced. Pass the paths directly.
+          {
+            printf 'RELEASE_FILES<<EOF\n'
+            printf '%s\n' "${files[@]}"
+            printf 'EOF\n'
+          } >> "$GITHUB_OUTPUT"
           echo "files_count=${#files[@]}" >> "$GITHUB_OUTPUT"
           echo "Collected ${#files[@]} artifact(s):"
-          cat release-files.txt
+          printf '%s\n' "${files[@]}"
 
       - name: Note failed platforms in the release notes
         id: note
@@ -293,7 +300,8 @@ jobs:
           draft: false
           prerelease: ${{ contains(env.VERSION, '-') }}
           generate_release_notes: true
-          files: release-files.txt
+          files: |
+            ${{ steps.collect.outputs.RELEASE_FILES }}
           body: |
             ## ME221 Dashboard v${{ env.VERSION }}
 
